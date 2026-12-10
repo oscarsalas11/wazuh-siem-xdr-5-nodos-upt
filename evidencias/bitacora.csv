@@ -1,0 +1,6 @@
+prueba,fecha_utc,nodo,responsable,resultado_esperado,resultado_real,archivo_evidencia,estado
+PR-01,,,,5/5 agentes conectados,,,Pendiente
+PR-02,,,,Alerta SSH segun criterio,,,Pendiente
+PR-03,,,,Evento RDP visible,,,Pendiente
+PR-04,,,,Cambio FIM detectado,,,Pendiente
+PR-05,,,,Hallazgos SCA/CVE,,,Pendiente
