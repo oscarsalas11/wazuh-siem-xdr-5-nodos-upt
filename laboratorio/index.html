@@ -1,0 +1,735 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Laboratorio 5+1 · Wazuh UPT</title><link rel="stylesheet" href="../assets/lab.css"></head>
+<body class="manual"><header><a href="../index.html">← WAZUH / UPT</a><a href="https://github.com/oscarsalas11/wazuh-siem-xdr-5-nodos-upt/blob/main/docs/laboratorios/LAB_WAZUH_5_NODOS.md">Markdown ↗</a></header>
+<div class="book"><nav aria-label="Índice"><a href="#s1">01 · Portada</a><a href="#s4">04 · Arquitectura</a><a href="#s6">06 · Máquinas</a><a href="#s8">08 · Red privada</a><a href="#s9">09 · Instalación</a><a href="#s12">12 · Dashboard</a><a href="#s13">13 · Pruebas</a><a href="#s15">15 · Resultados</a><a href="#s18">18 · Recomendaciones</a><a href="#s19">19 · Referencias</a><a href="#s20">20 · Anexos</a></nav><main><h1>Laboratorio · Implementación de una plataforma SIEM/XDR con Wazuh en cinco nodos</h1>
+<h2 id="s1">1. Portada académica</h2>
+<p><strong>Universidad Privada de Tacna</strong><br />
+Facultad de Ingeniería · Escuela Profesional de Ingeniería de Sistemas<br />
+Sistemas Operativos II · Estado verificado al 12 de diciembre de 2026</p>
+<p><strong>Integrantes</strong></p>
+<p>Edinson Oscar Luna Peña; Diego Fabrizio Andia Navarro; María José Coaguila Cáceres; Victoria Lavarello Vidaurre; Oscar Salas Cordero; Gustavo Vargas Calizaya.</p>
+<p>Docente: Dr. Renzo Taco Coayla.</p>
+<h2 id="s2">2. Introducción</h2>
+<p>El laboratorio estudió cómo distinguir eventos de cinco equipos Windows y Linux distribuidos en Azure. Para evaluar cada resultado se separaron tres observaciones distintas: la comunicación TCP, el estado comunicado por el Manager y la existencia de una alerta atribuible a un equipo. El caso del nodo 04 ilustra por qué se necesitan las tres. El equipo había enviado un evento de conexión y después apareció desconectado (<a href="../evidencias/pruebas/PR-01/49-desconexion-transitoria-del-nodo-04.png">Anexo 49</a> · <a href="../evidencias/agentes/nodo04-windows11/50-sesion-tcp-del-agente-de-windows.png">Anexo 50</a> · <a href="../evidencias/pruebas/PR-01/51-verificacion-de-cuatro-agentes.png">Anexo 51</a>).</p>
+<p>El corte reconstruye una sesión documentada. Las consultas de la central se presentan en UTC cuando consta esa referencia. Se conserva la hora local de las vistas del Dashboard sin usarla para calcular latencias. Los comandos reproducidos son fragmentos históricos y omiten credenciales.</p>
+<h2 id="s3">3. Objetivos</h2>
+<p><strong>General.</strong> Evaluar la capacidad de la instalación para centralizar y atribuir eventos de seguridad de cinco máquinas virtuales.</p>
+<p><strong>Específicos.</strong> Comprobar los dos canales privados desde cada región, relacionar los nombres con los identificadores de agente, contrastar alertas con cambios de archivos y medir la variación de un control de configuración tras su corrección.</p>
+<p><strong>Requisitos previos.</strong> Laboratorio autorizado, cuota de cómputo y saldo en las tres regiones, acceso administrativo a las VM, consola Azure, cliente SSH y acceso al Dashboard. Para repetir las comprobaciones, registrar el agente y la zona horaria antes de comparar eventos.</p>
+<h2 id="s4">4. Arquitectura y distribución</h2>
+<p>El plan de los manuales definía un servidor y cinco endpoints. En el despliegue se distribuyeron en tres regiones. El Agent recoge registros y cambios de archivos. El Manager analiza los eventos y aplica reglas. Filebeat transporta las alertas hacia el Indexer, que las almacena y permite consultarlas. El Dashboard permite filtrar y examinar cada resultado.</p>
+<p>WAZUH-CENTRAL reúne los componentes de análisis, indexación y visualización. Los agentes se comunican con el Manager por la dirección privada 10.60.10.4. El identificador local 000 se excluye del total. El diagrama representa la conectividad documentada (<a href="../evidencias/infraestructura-azure/01-ficha-de-wazuh-central.png">Anexo 1</a> · <a href="../evidencias/configuracion-redes/44-emparejamiento-con-central-us.png">Anexo 44</a> · <a href="../evidencias/configuracion-redes/55-emparejamiento-con-mexico-central.png">Anexo 55</a> · <a href="../evidencias/infraestructura-azure/53-inventario-de-las-seis-maquinas-del-proyecto.png">Anexo 53</a>).</p>
+<pre><code class="language-text">East US · VNET-WAZUH-UPT
+  NODO01 ── WAZUH-CENTRAL
+                ├── Emparejamiento con Central US ── NODO02, NODO03, NODO04
+                └── Emparejamiento con Mexico Central ── NODO05
+</code></pre>
+<h2 id="s5">5. Recursos de Azure</h2>
+<ol>
+<li>En Máquinas virtuales se identificaron las seis VM de RG-WAZUH-UPT en Azure for Students. Se contrastaron los inventarios anterior y posterior al alta del quinto nodo (<a href="../evidencias/infraestructura-azure/40-inventario-anterior-al-quinto-nodo.png">Anexo 40</a> · <a href="../evidencias/infraestructura-azure/53-inventario-de-las-seis-maquinas-del-proyecto.png">Anexo 53</a>).</li>
+<li>En Propiedades se revisaron el tamaño D4s v4, los cuatro procesadores virtuales y los 16 GiB de la central. El apagado programado aparece habilitado en las propiedades documentadas de la central y del primer nodo (<a href="../evidencias/infraestructura-azure/01-ficha-de-wazuh-central.png">Anexo 1</a> · <a href="../evidencias/infraestructura-azure/02-capacidad-y-apagado-programado.png">Anexo 2</a> · <a href="../evidencias/agentes/nodo01-windows-server/14-edicion-de-windows-server.png">Anexo 14</a>).</li>
+<li>Se utilizaron interfaces de red, discos de sistema, redes virtuales y la función Ejecutar comando. La evidencia no cuantifica el coste de operación.</li>
+</ol>
+<p>El grupo RG-WAZUH-UPT ya figura en las fichas. No se documentó la pantalla de alta del grupo ni su región administrativa. Para controlar el gasto, revisar cuotas antes de aprovisionar, programar el apagado, comprobar la desasignación al terminar y revisar discos, IP y tráfico interregional facturables. El presupuesto académico no acredita el gasto real.</p>
+<p><strong>Figura 1</strong></p>
+<p><em>Ficha de WAZUH-CENTRAL</em></p>
+<p><a href="../evidencias/infraestructura-azure/01-ficha-de-wazuh-central.png"><img loading="lazy" alt="Ficha de WAZUH-CENTRAL" src="../evidencias/infraestructura-azure/01-ficha-de-wazuh-central.png"></a></p>
+<p><em>Nota.</em> Azure identifica la VM central en East US.<br />
+La ficha asocia Ubuntu y el tamaño D4s v4 al recurso.<br />
+Identificar el servidor antes de comparar tamaños.<br />
+Fuente del equipo · <a href="../evidencias/infraestructura-azure/01-ficha-de-wazuh-central.png">Anexo 1</a>.</p>
+<h2 id="s6">6. Creación de máquinas virtuales</h2>
+<p>La secuencia se reconstruye desde las fichas resultantes. No se conserva cada página del asistente de creación.</p>
+<ol>
+<li>Se identificó el grupo del proyecto y se comprobó la central Ubuntu en East US. La ficha de Azure muestra el recurso en ejecución (<a href="../evidencias/infraestructura-azure/01-ficha-de-wazuh-central.png">Anexo 1</a> · <a href="../evidencias/instalacion-wazuh-central/07-recursos-del-servidor-y-respuesta-http.png">Anexo 7</a>).</li>
+<li>Se incorporó el primer servidor Windows en la misma región. La imagen de origen acredita Windows Server 2022. La advertencia inicial del agente de VM de Azure es independiente del estado de WazuhSvc (<a href="../evidencias/agentes/nodo01-windows-server/13-recurso-de-azure-del-nodo-01.png">Anexo 13</a> · <a href="../evidencias/agentes/nodo01-windows-server/14-edicion-de-windows-server.png">Anexo 14</a> · <a href="../evidencias/agentes/nodo01-windows-server/21-servicio-del-primer-nodo-en-ejecucion.png">Anexo 21</a>).</li>
+<li>Se incorporaron dos VM Linux y una Windows en Central US. La identificación dentro de los sistemas permitió distinguir Ubuntu de AlmaLinux (<a href="../evidencias/infraestructura-azure/40-inventario-anterior-al-quinto-nodo.png">Anexo 40</a> · <a href="../evidencias/agentes/nodo02-ubuntu/41-diagnostico-de-ubuntu.png">Anexo 41</a> · <a href="../evidencias/agentes/nodo03-almalinux/42-diagnostico-de-almalinux.png">Anexo 42</a> · <a href="../evidencias/agentes/nodo04-windows11/47-instalacion-msi-en-windows.png">Anexo 47</a>).</li>
+<li>El último inventario incluye una VM Linux adicional en Mexico Central. La terminal identifica Debian 12 (<a href="../evidencias/infraestructura-azure/53-inventario-de-las-seis-maquinas-del-proyecto.png">Anexo 53</a> · <a href="../evidencias/agentes/nodo05-debian/54-diagnostico-de-debian.png">Anexo 54</a>). Se omiten opciones de autenticación, cuotas y parámetros de disco no demostrados.</li>
+</ol>
+<p>En el inventario final (<a href="../evidencias/infraestructura-azure/53-inventario-de-las-seis-maquinas-del-proyecto.png">Anexo 53</a>) se adoptaron tamaños distintos para la central y los endpoints. La central concentra cuatro servicios. Los tamaños reflejan la selección observada, sin pruebas comparativas de rendimiento.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>VM</th>
+<th>Tamaño</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CENTRAL</td>
+<td>Standard_D4s_v4</td>
+</tr>
+<tr>
+<td>01</td>
+<td>Standard_D2as_v4</td>
+</tr>
+<tr>
+<td>02 y 03</td>
+<td>Standard_D2s_v4</td>
+</tr>
+<tr>
+<td>04</td>
+<td>Standard_D2_v4</td>
+</tr>
+<tr>
+<td>05</td>
+<td>Standard_B2ats_v2</td>
+</tr>
+</tbody>
+</table></div>
+<p>En la revisión de 004 se eligió un SSD estándar de 128 GiB y subnet-nodos sin NSG propio de NIC (<a href="../evidencias/infraestructura-azure/75-disco-y-red-del-nodo-04.png">Anexo 75</a>). En 005 se seleccionó 10.63.20.0/24 con NSG básico y sin puertos públicos entrantes en el formulario (<a href="../evidencias/infraestructura-azure/76-subred-de-mexico-central.png">Anexo 76</a>). Verificar las reglas efectivas antes de reproducir estas opciones. No se extrapolan los discos a las demás VM.</p>
+<p><strong>Figura 2</strong></p>
+<p><em>Disco y red del nodo 04</em></p>
+<p><a href="../evidencias/infraestructura-azure/75-disco-y-red-del-nodo-04.png"><img loading="lazy" alt="Disco y red del nodo 04" src="../evidencias/infraestructura-azure/75-disco-y-red-del-nodo-04.png"></a></p>
+<p><em>Nota.</em> El resumen especifica SSD estándar administrado de 128 GiB. La NIC figura sin NSG propio. La vista previa exige contrastar las reglas de subred.<br />
+Comparar el asistente con el inventario final de Azure.<br />
+Fuente del equipo · <a href="../evidencias/infraestructura-azure/75-disco-y-red-del-nodo-04.png">Anexo 75</a>.</p>
+<p><strong>Figura 3</strong></p>
+<p><em>Subred de Mexico Central</em></p>
+<p><a href="../evidencias/infraestructura-azure/76-subred-de-mexico-central.png"><img loading="lazy" alt="Subred de Mexico Central" src="../evidencias/infraestructura-azure/76-subred-de-mexico-central.png"></a></p>
+<p><em>Nota.</em> El asistente muestra subnet-nodos y 10.63.20.0/24. Se eligió NSG básico sin puertos públicos de entrada. Esta selección precede al alta.<br />
+Comparar el asistente con el inventario final de Azure.<br />
+Fuente del equipo · <a href="../evidencias/infraestructura-azure/76-subred-de-mexico-central.png">Anexo 76</a>.</p>
+<p><strong>Figura 4</strong></p>
+<p><em>Inventario de las seis máquinas del proyecto</em></p>
+<p><a href="../evidencias/infraestructura-azure/53-inventario-de-las-seis-maquinas-del-proyecto.png"><img loading="lazy" alt="Inventario de las seis máquinas del proyecto" src="../evidencias/infraestructura-azure/53-inventario-de-las-seis-maquinas-del-proyecto.png"></a></p>
+<p><em>Nota.</em> Azure muestra la central y los cinco nodos en ejecución.<br />
+El nodo 05 se identifica en Mexico Central.<br />
+Comparar el asistente con el inventario final de Azure.<br />
+Fuente del equipo · <a href="../evidencias/infraestructura-azure/53-inventario-de-las-seis-maquinas-del-proyecto.png">Anexo 53</a>.</p>
+<h2 id="s7">7. Redes, subredes y grupos de seguridad</h2>
+<ol>
+<li>Se contrastaron la red VNET-WAZUH-UPT (10.60.0.0/16), la subred de la central y subnet-nodos. El primer nodo usó 10.60.20.4. La prueba de PowerShell mostró comunicación con 10.60.10.4 (<a href="../evidencias/infraestructura-azure/01-ficha-de-wazuh-central.png">Anexo 1</a> · <a href="../evidencias/agentes/nodo01-windows-server/13-recurso-de-azure-del-nodo-01.png">Anexo 13</a> · <a href="../evidencias/agentes/nodo01-windows-server/16-comprobacion-privada-desde-powershell.png">Anexo 16</a>).</li>
+<li>En VNET-WAZUH-CENTRALUS (10.62.0.0/16), los nodos 02 a 04 usaron 10.62.20.4, .5 y .6. En vnet-mexicocentral-3 (10.63.0.0/16), el nodo 05 usó 10.63.20.4. Se comprobaron los extremos desde cada máquina (<a href="../evidencias/agentes/nodo02-ubuntu/41-diagnostico-de-ubuntu.png">Anexo 41</a> · <a href="../evidencias/agentes/nodo03-almalinux/42-diagnostico-de-almalinux.png">Anexo 42</a> · <a href="../evidencias/agentes/nodo04-windows11/43-diagnostico-tcp-del-nodo-04.png">Anexo 43</a> · <a href="../evidencias/agentes/nodo05-debian/54-diagnostico-de-debian.png">Anexo 54</a>).</li>
+<li>Para valorar los grupos de seguridad de red (NSG) se distinguió la prueba de alcance de la auditoría de reglas. Los resultados TCP no revelan la prioridad, origen ni asociación de cada regla. No existe exportación suficiente para certificar las reglas efectivas o el aislamiento público.</li>
+</ol>
+<h2 id="s8">8. Conectividad interregional</h2>
+<ol>
+<li>Se registraron los fallos en ambos puertos antes de intervenir. La respuesta HTTP del repositorio en Ubuntu y Debian permitió separar la descarga del acceso al Manager (<a href="../evidencias/agentes/nodo02-ubuntu/41-diagnostico-de-ubuntu.png">Anexo 41</a> · <a href="../evidencias/agentes/nodo05-debian/54-diagnostico-de-debian.png">Anexo 54</a>).</li>
+<li>En Azure → Redes virtuales → Emparejamientos se eligió la red de la central como destino de cada enlace regional. Se autorizó acceso bidireccional. Central US muestra Connected. La vista de México aún está vacía. Su conectividad posterior se comprueba en el anexo 56 (<a href="../evidencias/configuracion-redes/44-emparejamiento-con-central-us.png">Anexo 44</a> · <a href="../evidencias/configuracion-redes/55-emparejamiento-con-mexico-central.png">Anexo 55</a>).</li>
+<li>Se repitió la prueba desde los cuatro equipos. El puerto 1515 correspondió al registro y el 1514 a la comunicación. Ambos respondieron en las salidas posteriores (<a href="../evidencias/agentes/nodo02-ubuntu/45-instalacion-deb-en-ubuntu.png">Anexo 45</a> · <a href="../evidencias/agentes/nodo03-almalinux/46-instalacion-rpm-en-almalinux.png">Anexo 46</a> · <a href="../evidencias/agentes/nodo04-windows11/47-instalacion-msi-en-windows.png">Anexo 47</a> · <a href="../evidencias/agentes/nodo05-debian/56-instalacion-verificada-en-debian.png">Anexo 56</a>).</li>
+</ol>
+<p><strong>Figura 5</strong></p>
+<p><em>Emparejamiento con Central US</em></p>
+<p><a href="../evidencias/configuracion-redes/44-emparejamiento-con-central-us.png"><img loading="lazy" alt="Emparejamiento con Central US" src="../evidencias/configuracion-redes/44-emparejamiento-con-central-us.png"></a></p>
+<p><em>Nota.</em> Azure presenta CENTRALUS-a-UPT sincronizado y Connected.<br />
+Las pruebas posteriores comprueban el tráfico de aplicación.<br />
+Contrastar el enlace regional con las pruebas desde los endpoints.<br />
+Fuente del equipo · <a href="../evidencias/configuracion-redes/44-emparejamiento-con-central-us.png">Anexo 44</a>.</p>
+<h2 id="s9">9. Instalación central</h2>
+<ol>
+<li>Se comprobó el acceso SSH y se abrió una sesión de Ubuntu tras el fallo TCP y el cierre inicial. No se dispone de evidencia que identifique la causa exacta (<a href="../evidencias/configuracion-redes/03-fallo-inicial-de-tcp-22.png">Anexo 3</a> · <a href="../evidencias/configuracion-redes/04-verificacion-de-confianza-ssh.png">Anexo 4</a> · <a href="../evidencias/configuracion-redes/05-cierre-de-la-conexion-ssh.png">Anexo 5</a> · <a href="../evidencias/instalacion-wazuh-central/06-bienvenida-de-ubuntu.png">Anexo 6</a>).</li>
+<li>Se revisaron recursos y dependencias. Frente a la respuesta 403 inicial se consultó la ruta específica del asistente con <code>curl -IL --connect-timeout 10 https://packages.wazuh.com/4.14/wazuh-install.sh</code>. Se obtuvo HTTP 200 (<a href="../evidencias/instalacion-wazuh-central/07-recursos-del-servidor-y-respuesta-http.png">Anexo 7</a> · <a href="../evidencias/instalacion-wazuh-central/08-dependencias-y-disponibilidad-del-asistente.png">Anexo 8</a>).</li>
+<li>El registro del asistente muestra la generación de certificados, la preparación del indexador y después la instalación del Manager, Filebeat y Dashboard. Se excluyeron las credenciales emitidas. No se reconstruyen opciones de invocación que no aparecen en el registro (<a href="../evidencias/instalacion-wazuh-central/09-instalacion-de-los-componentes-centrales.png">Anexo 9</a>).</li>
+<li>Se contrastaron las cuatro respuestas de servicio con los nombres de procesos y la redirección de acceso web (<a href="../evidencias/instalacion-wazuh-central/10-consulta-inicial-de-cuatro-servicios.png">Anexo 10</a> · <a href="../evidencias/instalacion-wazuh-central/11-servicios-identificados-y-escucha-tcp.png">Anexo 11</a>).</li>
+</ol>
+<p><strong>Figura 6</strong></p>
+<p><em>Instalación de los componentes centrales</em></p>
+<p><a href="../evidencias/instalacion-wazuh-central/09-instalacion-de-los-componentes-centrales.png"><img loading="lazy" alt="Instalación de los componentes centrales" src="../evidencias/instalacion-wazuh-central/09-instalacion-de-los-componentes-centrales.png"></a></p>
+<p><em>Nota.</em> El asistente registra certificados y arranque del indexador, Manager, Filebeat y Dashboard.<br />
+Se excluyó la sección de credenciales del instalador.<br />
+Comprobar la instalación central y la escucha de servicios.<br />
+Fuente del equipo · <a href="../evidencias/instalacion-wazuh-central/09-instalacion-de-los-componentes-centrales.png">Anexo 9</a>.</p>
+<p><strong>Figura 7</strong></p>
+<p><em>Servicios identificados y escucha TCP</em></p>
+<p><a href="../evidencias/instalacion-wazuh-central/11-servicios-identificados-y-escucha-tcp.png"><img loading="lazy" alt="Servicios identificados y escucha TCP" src="../evidencias/instalacion-wazuh-central/11-servicios-identificados-y-escucha-tcp.png"></a></p>
+<p><em>Nota.</em> Manager, Indexer, Dashboard y Filebeat aparecen activos.<br />
+Se distinguen 1514 y 1515 y la redirección HTTP 302 a la pantalla de acceso.<br />
+Comprobar la instalación central y la escucha de servicios.<br />
+Fuente del equipo · <a href="../evidencias/instalacion-wazuh-central/11-servicios-identificados-y-escucha-tcp.png">Anexo 11</a>.</p>
+<h2 id="s10">10. Instalación y registro de agentes</h2>
+<ol>
+<li>En Endpoints se revisó la lista inicial, se corrigieron las entradas rechazadas por el formulario y se obtuvieron instrucciones de PowerShell para el nodo 01 (<a href="../evidencias/dashboard/17-lista-inicial-de-endpoints.png">Anexo 17</a> · <a href="../evidencias/agentes/nodo01-windows-server/18-validacion-del-formulario-de-despliegue.png">Anexo 18</a> · <a href="../evidencias/agentes/nodo01-windows-server/19-instrucciones-de-instalacion-para-windows.png">Anexo 19</a>).</li>
+<li>Se ajustó la lista de argumentos del MSI y se verificó <code>Get-Service WazuhSvc</code>. En la central se consultó <code>/var/ossec/bin/agent_control -l</code>. El agente 001 también apareció en el Dashboard (<a href="../evidencias/agentes/nodo01-windows-server/20-error-de-argumentos-del-instalador.png">Anexo 20</a> · <a href="../evidencias/agentes/nodo01-windows-server/21-servicio-del-primer-nodo-en-ejecucion.png">Anexo 21</a> · <a href="../evidencias/agentes/nodo01-windows-server/22-consulta-del-manager-en-el-entorno-incorrecto.png">Anexo 22</a> · <a href="../evidencias/pruebas/PR-01/23-registro-del-agente-001.png">Anexo 23</a> · <a href="../evidencias/dashboard/24-primer-agente-visible-en-el-dashboard.png">Anexo 24</a>).</li>
+<li>En Azure → Ejecutar comando → RunShellScript se utilizaron paquetes del fabricante. En Ubuntu y Debian se empleó <code>dpkg -i ./agent.deb</code> y en AlmaLinux <code>rpm -i ./agent.rpm</code>, con la dirección privada en WAZUH_MANAGER y el nombre único en WAZUH_AGENT_NAME. Se inició el servicio con <code>systemctl enable --now wazuh-agent</code> (<a href="../evidencias/agentes/nodo02-ubuntu/45-instalacion-deb-en-ubuntu.png">Anexo 45</a> · <a href="../evidencias/agentes/nodo03-almalinux/46-instalacion-rpm-en-almalinux.png">Anexo 46</a> · <a href="../evidencias/agentes/nodo05-debian/56-instalacion-verificada-en-debian.png">Anexo 56</a>).</li>
+<li>La advertencia NOKEY del RPM motivó comparar su SHA-512 con la suma publicada. Debian validó el archivo antes de instalarlo. En Windows 04 se verificó la firma del MSI, se ejecutó msiexec y se obtuvo el código 0 (<a href="../evidencias/agentes/nodo03-almalinux/48-comprobacion-sha-512-del-rpm.png">Anexo 48</a> · <a href="../evidencias/agentes/nodo05-debian/56-instalacion-verificada-en-debian.png">Anexo 56</a> · <a href="../evidencias/agentes/nodo04-windows11/47-instalacion-msi-en-windows.png">Anexo 47</a>).</li>
+</ol>
+<p><strong>Figura 8</strong></p>
+<p><em>Servicio del primer nodo en ejecución</em></p>
+<p><a href="../evidencias/agentes/nodo01-windows-server/21-servicio-del-primer-nodo-en-ejecucion.png"><img loading="lazy" alt="Servicio del primer nodo en ejecución" src="../evidencias/agentes/nodo01-windows-server/21-servicio-del-primer-nodo-en-ejecucion.png"></a></p>
+<p><em>Nota.</em> Azure devuelve Running para WazuhSvc tras corregir la instalación.<br />
+La respuesta corresponde al servicio local.<br />
+Relacionar el servicio o instalador con el alta posterior en PR-01.<br />
+Fuente del equipo · <a href="../evidencias/agentes/nodo01-windows-server/21-servicio-del-primer-nodo-en-ejecucion.png">Anexo 21</a>.</p>
+<p><strong>Figura 9</strong></p>
+<p><em>Instalación DEB en Ubuntu</em></p>
+<p><a href="../evidencias/agentes/nodo02-ubuntu/45-instalacion-deb-en-ubuntu.png"><img loading="lazy" alt="Instalación DEB en Ubuntu" src="../evidencias/agentes/nodo02-ubuntu/45-instalacion-deb-en-ubuntu.png"></a></p>
+<p><em>Nota.</em> Ambas conexiones TCP responden y dpkg configura el agente 4.14.11.<br />
+El servicio figura activo en el nodo 02.<br />
+Relacionar el servicio o instalador con el alta posterior en PR-01.<br />
+Fuente del equipo · <a href="../evidencias/agentes/nodo02-ubuntu/45-instalacion-deb-en-ubuntu.png">Anexo 45</a>.</p>
+<p><strong>Figura 10</strong></p>
+<p><em>Instalación RPM en AlmaLinux</em></p>
+<p><a href="../evidencias/agentes/nodo03-almalinux/46-instalacion-rpm-en-almalinux.png"><img loading="lazy" alt="Instalación RPM en AlmaLinux" src="../evidencias/agentes/nodo03-almalinux/46-instalacion-rpm-en-almalinux.png"></a></p>
+<p><em>Nota.</em> El servicio queda activo y la salida conserva el aviso NOKEY.<br />
+El aviso motivó una verificación posterior del archivo.<br />
+Relacionar el servicio o instalador con el alta posterior en PR-01.<br />
+Fuente del equipo · <a href="../evidencias/agentes/nodo03-almalinux/46-instalacion-rpm-en-almalinux.png">Anexo 46</a>.</p>
+<p><strong>Figura 11</strong></p>
+<p><em>Instalación MSI en Windows</em></p>
+<p><a href="../evidencias/agentes/nodo04-windows11/47-instalacion-msi-en-windows.png"><img loading="lazy" alt="Instalación MSI en Windows" src="../evidencias/agentes/nodo04-windows11/47-instalacion-msi-en-windows.png"></a></p>
+<p><em>Nota.</em> El instalador devuelve código 0 y WazuhSvc aparece en ejecución.<br />
+Los dos puertos privados responden desde el nodo 04.<br />
+Relacionar el servicio o instalador con el alta posterior en PR-01.<br />
+Fuente del equipo · <a href="../evidencias/agentes/nodo04-windows11/47-instalacion-msi-en-windows.png">Anexo 47</a>.</p>
+<p><strong>Figura 12</strong></p>
+<p><em>Instalación verificada en Debian</em></p>
+<p><a href="../evidencias/agentes/nodo05-debian/56-instalacion-verificada-en-debian.png"><img loading="lazy" alt="Instalación verificada en Debian" src="../evidencias/agentes/nodo05-debian/56-instalacion-verificada-en-debian.png"></a></p>
+<p><em>Nota.</em> La suma del paquete DEB coincide y los dos puertos responden.<br />
+La salida confirma la instalación y el servicio activo.<br />
+Relacionar el servicio o instalador con el alta posterior en PR-01.<br />
+Fuente del equipo · <a href="../evidencias/agentes/nodo05-debian/56-instalacion-verificada-en-debian.png">Anexo 56</a>.</p>
+<h2 id="s11">11. Servicios y conectividad</h2>
+<ol>
+<li>En Windows se usaron <code>Test-NetConnection 10.60.10.4 -Port 1514</code> y la comprobación equivalente para 1515. La ejecución previa en Bash produjo un error de intérprete (<a href="../evidencias/configuracion-redes/15-incompatibilidad-del-interprete-bash.png">Anexo 15</a> · <a href="../evidencias/agentes/nodo01-windows-server/16-comprobacion-privada-desde-powershell.png">Anexo 16</a>).</li>
+<li>Se contrastaron el servicio local, la conexión establecida y el recuento central después de la desconexión de 004 (<a href="../evidencias/pruebas/PR-01/49-desconexion-transitoria-del-nodo-04.png">Anexo 49</a> · <a href="../evidencias/agentes/nodo04-windows11/50-sesion-tcp-del-agente-de-windows.png">Anexo 50</a> · <a href="../evidencias/pruebas/PR-01/51-verificacion-de-cuatro-agentes.png">Anexo 51</a>).</li>
+<li>Se repitió la lectura cuando 005 figuraba Pending. La consulta final distinguió cinco agentes Active, con cinco registros 501 en <code>/var/ossec/logs/alerts/alerts.json</code>. Se cumplió el criterio numérico de PR-01 desde el Manager. Falta la captura simultánea del panel de agentes (<a href="../evidencias/pruebas/PR-01/57-registro-pendiente-del-quinto-agente.png">Anexo 57</a> · <a href="../evidencias/pruebas/PR-01/58-cinco-agentes-activos-en-el-manager.png">Anexo 58</a>).</li>
+</ol>
+<h2 id="s12">12. Acceso al Dashboard</h2>
+<p>Un túnel SSH permite reenviar un puerto local a la interfaz web remota a través de una sesión autenticada. Ante el rechazo en 8443 (<a href="../evidencias/acceso-seguro-dashboard/77-rechazo-local-del-dashboard.png">Anexo 77</a>), comprobar la sesión y el puerto local. No se recuperó la línea de apertura del túnel ni la correspondencia exacta de extremos.</p>
+<ol>
+<li>Se comprobó la respuesta 302 de la aplicación y se consultó el Dashboard por el extremo local <code>https://127.0.0.1:8443</code> de la sesión del laboratorio (<a href="../evidencias/instalacion-wazuh-central/11-servicios-identificados-y-escucha-tcp.png">Anexo 11</a> · <a href="../evidencias/dashboard/12-vista-general-del-dashboard.png">Anexo 12</a>).</li>
+<li>En Endpoints se identificó el equipo 001 y en Threat Hunting se filtraron sus eventos. Overview muestra un agente en el corte individual (<a href="../evidencias/dashboard/24-primer-agente-visible-en-el-dashboard.png">Anexo 24</a> · <a href="../evidencias/dashboard/25-consulta-de-eventos-del-agente-001.png">Anexo 25</a> · <a href="../evidencias/dashboard/52-resumen-con-un-agente-activo.png">Anexo 52</a>).</li>
+<li>El navegador mostraba una advertencia de confianza. Queda por verificar la cadena TLS y la identidad del destino. La ruta local por sí sola no acredita cómo se estableció el túnel. Se recomienda documentar el mecanismo de acceso y validar el certificado antes de una nueva sesión.</li>
+</ol>
+<p><strong>Figura 13</strong></p>
+<p><em>Rechazo local del Dashboard</em></p>
+<p><a href="../evidencias/acceso-seguro-dashboard/77-rechazo-local-del-dashboard.png"><img loading="lazy" alt="Rechazo local del Dashboard" src="../evidencias/acceso-seguro-dashboard/77-rechazo-local-del-dashboard.png"></a></p>
+<p><em>Nota.</em> El navegador recibe un rechazo en el puerto local 8443. El fallo afecta a esta sesión. Revisar primero el extremo local antes de atribuirlo al Manager.<br />
+Distinguir las sesiones de acceso según la respuesta del navegador.<br />
+Fuente del equipo · <a href="../evidencias/acceso-seguro-dashboard/77-rechazo-local-del-dashboard.png">Anexo 77</a>.</p>
+<p><strong>Figura 14</strong></p>
+<p><em>Vista general del Dashboard</em></p>
+<p><a href="../evidencias/dashboard/12-vista-general-del-dashboard.png"><img loading="lazy" alt="Vista general del Dashboard" src="../evidencias/dashboard/12-vista-general-del-dashboard.png"></a></p>
+<p><em>Nota.</em> Overview presenta el resumen de agentes y módulos de seguridad.<br />
+Esta vista inicial precede al registro del primer equipo.<br />
+Distinguir las sesiones de acceso según la respuesta del navegador.<br />
+Fuente del equipo · <a href="../evidencias/dashboard/12-vista-general-del-dashboard.png">Anexo 12</a>.</p>
+<h2 id="s13">13. Matriz final y prácticas guiadas</h2>
+<p><a href="../docs/pdf/05_Matriz_Pruebas_y_Evidencias.pdf">Protocolo inicial</a> · <a href="../evidencias/bitacora.csv">Bitácora</a></p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Prueba</th>
+<th>Equipo</th>
+<th>Estado</th>
+<th>Resultado</th>
+<th>Evidencia</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>PR-01</td>
+<td>001–005</td>
+<td>Ejecutada y validada</td>
+<td>Cinco activos, cero desconectados y cinco eventos 501. Agentes v4.14.11.</td>
+<td><a href="../evidencias/pruebas/PR-01/58-cinco-agentes-activos-en-el-manager.png">Anexo 58</a> · <a href="../evidencias/pruebas/PR-01/78-resumen-de-agentes-activos.png">Anexo 78</a> · <a href="../evidencias/pruebas/PR-01/79-identidades-y-versiones-del-grupo.png">Anexo 79</a></td>
+</tr>
+<tr>
+<td>PR-02</td>
+<td>002</td>
+<td>Ejecutada con observaciones</td>
+<td>Usuario inexistente desde 127.0.0.1 y regla 5710, nivel 5.</td>
+<td><a href="../evidencias/pruebas/PR-02/80-rechazo-ssh-en-ubuntu.png">Anexo 80</a> · <a href="../evidencias/pruebas/PR-02/81-clasificacion-ssh-en-threat-hunting.png">Anexo 81</a></td>
+</tr>
+<tr>
+<td>PR-03</td>
+<td>001</td>
+<td>Ejecutada y validada</td>
+<td>Dos filas 4625, regla 60122 de nivel 5 y tipo 3.</td>
+<td><a href="../evidencias/pruebas/PR-03/82-credenciales-ficticias-rechazadas.png">Anexo 82</a> · <a href="../evidencias/pruebas/PR-03/83-eventos-de-red-en-windows.png">Anexo 83</a> · <a href="../evidencias/pruebas/PR-03/84-tipo-de-inicio-de-sesion-y-canal.png">Anexo 84</a></td>
+</tr>
+<tr>
+<td>PR-04</td>
+<td>002</td>
+<td>Ejecutada y validada</td>
+<td>Evento modified sobre /opt/wazuh-pr04/control-pr04.txt, regla 550 de nivel 7.</td>
+<td><a href="../evidencias/pruebas/PR-04/85-configuracion-de-syscheck-en-ubuntu.png">Anexo 85</a> · <a href="../evidencias/pruebas/PR-04/86-cambio-del-archivo-de-control.png">Anexo 86</a> · <a href="../evidencias/pruebas/PR-04/87-cambio-de-integridad-en-tiempo-real.png">Anexo 87</a></td>
+</tr>
+<tr>
+<td>PR-05</td>
+<td>002</td>
+<td>Ejecutada y validada</td>
+<td>279 controles, 114 aprobados, 123 fallidos y 42 no aplicables. Panel del 48 %. De 4824 registros, 30 críticos, 895 altos, 1332 medios, 300 bajos y 2267 pendientes de evaluación.</td>
+<td><a href="../evidencias/pruebas/PR-05/88-evaluacion-cis-de-ubuntu.png">Anexo 88</a> · <a href="../evidencias/pruebas/PR-05/89-distribucion-por-severidad.png">Anexo 89</a> · <a href="../evidencias/pruebas/PR-05/90-inventario-de-ubuntu.png">Anexo 90</a> · <a href="../evidencias/pruebas/PR-05/91-identificador-y-paquete-del-kernel.png">Anexo 91</a> · <a href="../evidencias/pruebas/PR-05/92-puntuacion-del-registro-seleccionado.png">Anexo 92</a></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="pr1">PR-01 · Registro de agentes</h3>
+<p><strong>Objetivo.</strong> Vincular cada alta con su identidad central.<br />
+<strong>Equipo.</strong> 001–005 del inventario 5+1.<br />
+<strong>Requisitos.</strong> Servicios iniciados y conexión privada.</p>
+<ol>
+<li>Consultar <code>/var/ossec/bin/agent_control -l</code> en la central.</li>
+<li>Abrir Overview y contrastar los ID en Endpoints.</li>
+</ol>
+<p><strong>Resultado esperado.</strong> Cinco agentes activos.<br />
+<strong>Resultado real.</strong> Cinco activos, cero desconectados y cinco eventos 501. Agentes v4.14.11.<br />
+<strong>Evidencia.</strong> <a href="../evidencias/pruebas/PR-01/58-cinco-agentes-activos-en-el-manager.png">Anexo 58</a> · <a href="../evidencias/pruebas/PR-01/78-resumen-de-agentes-activos.png">Anexo 78</a> · <a href="../evidencias/pruebas/PR-01/79-identidades-y-versiones-del-grupo.png">Anexo 79</a></p>
+<p><strong>Interpretación y conclusión.</strong> El servidor 000 queda fuera del total. El corte valida el registro de los cinco equipos.</p>
+<p><strong>Figura 15</strong></p>
+<p><em>Cinco agentes activos en el Manager</em></p>
+<p><a href="../evidencias/pruebas/PR-01/58-cinco-agentes-activos-en-el-manager.png"><img loading="lazy" alt="Cinco agentes activos en el Manager" src="../evidencias/pruebas/PR-01/58-cinco-agentes-activos-en-el-manager.png"></a></p>
+<p><em>Nota.</em> La consulta enumera 001 a 005 en Active y separa al servidor local.<br />
+Se observan cinco eventos 501 con nombres y horas de conexión.<br />
+PR-01 · Vincular cada alta con su identidad central.<br />
+Fuente del equipo · <a href="../evidencias/pruebas/PR-01/58-cinco-agentes-activos-en-el-manager.png">Anexo 58</a>.</p>
+<p><strong>Figura 16</strong></p>
+<p><em>Resumen de agentes activos</em></p>
+<p><a href="../evidencias/pruebas/PR-01/78-resumen-de-agentes-activos.png"><img loading="lazy" alt="Resumen de agentes activos" src="../evidencias/pruebas/PR-01/78-resumen-de-agentes-activos.png"></a></p>
+<p><em>Nota.</em> Overview separa activos y desconectados. El recuento es cinco y cero. Las alertas agregadas abarcan una ventana distinta del instante de conexión.<br />
+PR-01 · Vincular cada alta con su identidad central.<br />
+Fuente del equipo · <a href="../evidencias/pruebas/PR-01/78-resumen-de-agentes-activos.png">Anexo 78</a>.</p>
+<p><strong>Figura 17</strong></p>
+<p><em>Identidades y versiones del grupo</em></p>
+<p><a href="../evidencias/pruebas/PR-01/79-identidades-y-versiones-del-grupo.png"><img loading="lazy" alt="Identidades y versiones del grupo" src="../evidencias/pruebas/PR-01/79-identidades-y-versiones-del-grupo.png"></a></p>
+<p><em>Nota.</em> Cada fila vincula nombre, IP privada y sistema con un identificador. Los cinco agentes muestran v4.14.11. La fila 004 precisa la edición Pro de Windows 11.<br />
+PR-01 · Vincular cada alta con su identidad central.<br />
+Fuente del equipo · <a href="../evidencias/pruebas/PR-01/79-identidades-y-versiones-del-grupo.png">Anexo 79</a>.</p>
+<h3 id="pr2">PR-02 · Detección SSH</h3>
+<p><strong>Objetivo.</strong> Identificar el rechazo de una cuenta inexistente.<br />
+<strong>Equipo.</strong> 002 del inventario 5+1.<br />
+<strong>Requisitos.</strong> Socket SSH activo y agente conectado.</p>
+<ol>
+<li>Verificar el registro de la prueba local con pr02_usuario_inexistente en Ubuntu.</li>
+<li>Contrastar la salida de <code>journalctl</code> con la fila de sshd en Threat Hunting.</li>
+</ol>
+<p><strong>Resultado esperado.</strong> Alerta SSH en menos de 5 s.<br />
+<strong>Resultado real.</strong> Usuario inexistente desde 127.0.0.1 y regla 5710, nivel 5.<br />
+<strong>Evidencia.</strong> <a href="../evidencias/pruebas/PR-02/80-rechazo-ssh-en-ubuntu.png">Anexo 80</a> · <a href="../evidencias/pruebas/PR-02/81-clasificacion-ssh-en-threat-hunting.png">Anexo 81</a></p>
+<p><strong>Interpretación y conclusión.</strong> El registro del sistema distingue el intento real de la simulación con logger. La detección queda documentada. Faltan marcas sincronizadas para validar el umbral de cinco segundos.</p>
+<p><strong>Figura 18</strong></p>
+<p><em>Rechazo SSH en Ubuntu</em></p>
+<p><a href="../evidencias/pruebas/PR-02/80-rechazo-ssh-en-ubuntu.png"><img loading="lazy" alt="Rechazo SSH en Ubuntu" src="../evidencias/pruebas/PR-02/80-rechazo-ssh-en-ubuntu.png"></a></p>
+<p><em>Nota.</em> El socket está activo y sshd registra Invalid user desde loopback. La cuenta es ficticia. El servicio del agente sigue activo tras el rechazo.<br />
+PR-02 · Identificar el rechazo de una cuenta inexistente.<br />
+Fuente del equipo · <a href="../evidencias/pruebas/PR-02/80-rechazo-ssh-en-ubuntu.png">Anexo 80</a>.</p>
+<p><strong>Figura 19</strong></p>
+<p><em>Clasificación SSH en Threat Hunting</em></p>
+<p><a href="../evidencias/pruebas/PR-02/81-clasificacion-ssh-en-threat-hunting.png"><img loading="lazy" alt="Clasificación SSH en Threat Hunting" src="../evidencias/pruebas/PR-02/81-clasificacion-ssh-en-threat-hunting.png"></a></p>
+<p><em>Nota.</em> La fila identifica al nodo 02 como origen. La descripción corresponde a una cuenta inexistente. La regla 5710 tiene nivel 5.<br />
+PR-02 · Identificar el rechazo de una cuenta inexistente.<br />
+Fuente del equipo · <a href="../evidencias/pruebas/PR-02/81-clasificacion-ssh-en-threat-hunting.png">Anexo 81</a>.</p>
+<h3 id="pr3">PR-03 · Rechazo RDP</h3>
+<p><strong>Objetivo.</strong> Correlacionar el rechazo del cliente con Security.<br />
+<strong>Equipo.</strong> 001 del inventario 5+1.<br />
+<strong>Requisitos.</strong> Cliente de Escritorio remoto y registro de seguridad de Windows.</p>
+<ol>
+<li>Observar el intento autorizado de la cuenta ficticia pr03_usuario_inexistente en el cliente RDP.</li>
+<li>En Threat Hunting → Events seleccionar agente 001 y evento 4625. Abrir el documento y revisar usuario y logonType.</li>
+</ol>
+<p><strong>Resultado esperado.</strong> Evento RDP visible.<br />
+<strong>Resultado real.</strong> Dos filas 4625, regla 60122 de nivel 5 y tipo 3.<br />
+<strong>Evidencia.</strong> <a href="../evidencias/pruebas/PR-03/82-credenciales-ficticias-rechazadas.png">Anexo 82</a> · <a href="../evidencias/pruebas/PR-03/83-eventos-de-red-en-windows.png">Anexo 83</a> · <a href="../evidencias/pruebas/PR-03/84-tipo-de-inicio-de-sesion-y-canal.png">Anexo 84</a></p>
+<p><strong>Interpretación y conclusión.</strong> El tipo 3 indica autenticación de red compatible con la fase previa a la sesión RDP. La atribución se apoya en el cliente y la cuenta de ensayo. El tipo por sí solo no identifica el protocolo. Se verificó el rechazo sin acreditar una sesión interactiva.</p>
+<p><strong>Figura 20</strong></p>
+<p><em>Credenciales ficticias rechazadas</em></p>
+<p><a href="../evidencias/pruebas/PR-03/82-credenciales-ficticias-rechazadas.png"><img loading="lazy" alt="Credenciales ficticias rechazadas" src="../evidencias/pruebas/PR-03/82-credenciales-ficticias-rechazadas.png"></a></p>
+<p><em>Nota.</em> El cliente muestra la cuenta de ensayo del nodo 01. El destino local corresponde a la vista del cliente. El rechazo impide completar la sesión.<br />
+PR-03 · Correlacionar el rechazo del cliente con Security.<br />
+Fuente del equipo · <a href="../evidencias/pruebas/PR-03/82-credenciales-ficticias-rechazadas.png">Anexo 82</a>.</p>
+<p><strong>Figura 21</strong></p>
+<p><em>Eventos de red en Windows</em></p>
+<p><a href="../evidencias/pruebas/PR-03/83-eventos-de-red-en-windows.png"><img loading="lazy" alt="Eventos de red en Windows" src="../evidencias/pruebas/PR-03/83-eventos-de-red-en-windows.png"></a></p>
+<p><em>Nota.</em> Los filtros limitan la consulta al agente 001 y al evento 4625. Ambas filas muestran 60122 de nivel 5. Dos filas no permiten deducir dos acciones manuales.<br />
+PR-03 · Correlacionar el rechazo del cliente con Security.<br />
+Fuente del equipo · <a href="../evidencias/pruebas/PR-03/83-eventos-de-red-en-windows.png">Anexo 83</a>.</p>
+<p><strong>Figura 22</strong></p>
+<p><em>Tipo de inicio de sesión y canal</em></p>
+<p><a href="../evidencias/pruebas/PR-03/84-tipo-de-inicio-de-sesion-y-canal.png"><img loading="lazy" alt="Tipo de inicio de sesión y canal" src="../evidencias/pruebas/PR-03/84-tipo-de-inicio-de-sesion-y-canal.png"></a></p>
+<p><em>Nota.</em> El documento identifica Security y el evento 4625. El tipo 3 describe autenticación de red. Se ocultó la estación personal de origen.<br />
+PR-03 · Correlacionar el rechazo del cliente con Security.<br />
+Fuente del equipo · <a href="../evidencias/pruebas/PR-03/84-tipo-de-inicio-de-sesion-y-canal.png">Anexo 84</a>.</p>
+<h3 id="pr4">PR-04 · Integridad de archivos</h3>
+<p><strong>Objetivo.</strong> Atribuir un cambio de contenido al archivo vigilado.<br />
+<strong>Equipo.</strong> 002 del inventario 5+1.<br />
+<strong>Requisitos.</strong> Agente activo y directorio de control.</p>
+<ol>
+<li>Revisar la configuración de syscheck en tiempo real para <code>/opt/wazuh-pr04</code> y el estado del agente tras reiniciarlo.</li>
+<li>Añadir contenido a <code>control-pr04.txt</code> y contrastar la ruta en File Integrity Monitoring → Events.</li>
+</ol>
+<p><strong>Resultado esperado.</strong> Cambio FIM con ruta y fecha.<br />
+<strong>Resultado real.</strong> Evento modified sobre /opt/wazuh-pr04/control-pr04.txt, regla 550 de nivel 7.<br />
+<strong>Evidencia.</strong> <a href="../evidencias/pruebas/PR-04/85-configuracion-de-syscheck-en-ubuntu.png">Anexo 85</a> · <a href="../evidencias/pruebas/PR-04/86-cambio-del-archivo-de-control.png">Anexo 86</a> · <a href="../evidencias/pruebas/PR-04/87-cambio-de-integridad-en-tiempo-real.png">Anexo 87</a></p>
+<p><strong>Interpretación y conclusión.</strong> La coincidencia de ruta y acción valida la detección del cambio. No identifica por sí sola al autor ni su intención.</p>
+<p><strong>Figura 23</strong></p>
+<p><em>Configuración de syscheck en Ubuntu</em></p>
+<p><a href="../evidencias/pruebas/PR-04/85-configuracion-de-syscheck-en-ubuntu.png"><img loading="lazy" alt="Configuración de syscheck en Ubuntu" src="../evidencias/pruebas/PR-04/85-configuracion-de-syscheck-en-ubuntu.png"></a></p>
+<p><em>Nota.</em> El panel asocia el procedimiento con el segundo nodo. Se revisa el agente tras ajustar la vigilancia. La confirmación requiere observar un cambio posterior.<br />
+PR-04 · Atribuir un cambio de contenido al archivo vigilado.<br />
+Fuente del equipo · <a href="../evidencias/pruebas/PR-04/85-configuracion-de-syscheck-en-ubuntu.png">Anexo 85</a>.</p>
+<p><strong>Figura 24</strong></p>
+<p><em>Cambio del archivo de control</em></p>
+<p><a href="../evidencias/pruebas/PR-04/86-cambio-del-archivo-de-control.png"><img loading="lazy" alt="Cambio del archivo de control" src="../evidencias/pruebas/PR-04/86-cambio-del-archivo-de-control.png"></a></p>
+<p><em>Nota.</em> La ejecución modifica el archivo de la prueba PR-04. El panel permite cotejar su ruta con el evento. El resultado local debe verificarse en la consola central.<br />
+PR-04 · Atribuir un cambio de contenido al archivo vigilado.<br />
+Fuente del equipo · <a href="../evidencias/pruebas/PR-04/86-cambio-del-archivo-de-control.png">Anexo 86</a>.</p>
+<p><strong>Figura 25</strong></p>
+<p><em>Cambio de integridad en tiempo real</em></p>
+<p><a href="../evidencias/pruebas/PR-04/87-cambio-de-integridad-en-tiempo-real.png"><img loading="lazy" alt="Cambio de integridad en tiempo real" src="../evidencias/pruebas/PR-04/87-cambio-de-integridad-en-tiempo-real.png"></a></p>
+<p><em>Nota.</em> La ruta termina en control-pr04.txt. El campo syscheck.event indica modified. La clasificación es 550 de nivel 7.<br />
+PR-04 · Atribuir un cambio de contenido al archivo vigilado.<br />
+Fuente del equipo · <a href="../evidencias/pruebas/PR-04/87-cambio-de-integridad-en-tiempo-real.png">Anexo 87</a>.</p>
+<h3 id="pr5">PR-05 · SCA e inventario de vulnerabilidades</h3>
+<p><strong>Objetivo.</strong> Distinguir configuración y exposición potencial.<br />
+<strong>Equipo.</strong> 002 del inventario 5+1.<br />
+<strong>Requisitos.</strong> Política CIS de Ubuntu 24.04 e inventario del agente.</p>
+<ol>
+<li>En Configuration Assessment seleccionar 002 y leer controles por resultado.</li>
+<li>En Vulnerability Detection consultar el mismo agente y abrir Inventory, paquete y puntuación.</li>
+</ol>
+<p><strong>Resultado esperado.</strong> Hallazgos SCA y vulnerabilidades visibles.<br />
+<strong>Resultado real.</strong> 279 controles, 114 aprobados, 123 fallidos y 42 no aplicables. Panel del 48 %. De 4824 registros, 30 críticos, 895 altos, 1332 medios, 300 bajos y 2267 pendientes de evaluación.<br />
+<strong>Evidencia.</strong> <a href="../evidencias/pruebas/PR-05/88-evaluacion-cis-de-ubuntu.png">Anexo 88</a> · <a href="../evidencias/pruebas/PR-05/89-distribucion-por-severidad.png">Anexo 89</a> · <a href="../evidencias/pruebas/PR-05/90-inventario-de-ubuntu.png">Anexo 90</a> · <a href="../evidencias/pruebas/PR-05/91-identificador-y-paquete-del-kernel.png">Anexo 91</a> · <a href="../evidencias/pruebas/PR-05/92-puntuacion-del-registro-seleccionado.png">Anexo 92</a></p>
+<p><strong>Interpretación y conclusión.</strong> 114 de 237 controles aplicables explican el 48 %. El índice asocia CVE-2026-99990 con linux-image-7.0.0-1020-azure, severidad alta y CVSS 7.8. Se verificó la visibilidad del hallazgo. La identificación requiere contraste con el proveedor. Los registros pueden repetir CVE y no prueban explotación ni corrección.</p>
+<p><strong>Figura 26</strong></p>
+<p><em>Evaluación CIS de Ubuntu</em></p>
+<p><a href="../evidencias/pruebas/PR-05/88-evaluacion-cis-de-ubuntu.png"><img loading="lazy" alt="Evaluación CIS de Ubuntu" src="../evidencias/pruebas/PR-05/88-evaluacion-cis-de-ubuntu.png"></a></p>
+<p><em>Nota.</em> La evaluación separa 114 controles aprobados y 123 fallidos. Otros 42 quedan fuera de aplicación. La consola muestra 48 %.<br />
+PR-05 · Distinguir configuración y exposición potencial.<br />
+Fuente del equipo · <a href="../evidencias/pruebas/PR-05/88-evaluacion-cis-de-ubuntu.png">Anexo 88</a>.</p>
+<p><strong>Figura 27</strong></p>
+<p><em>Distribución por severidad</em></p>
+<p><a href="../evidencias/pruebas/PR-05/89-distribucion-por-severidad.png"><img loading="lazy" alt="Distribución por severidad" src="../evidencias/pruebas/PR-05/89-distribucion-por-severidad.png"></a></p>
+<p><em>Nota.</em> La consulta del nodo 02 agrupa registros por gravedad. Hay 30 críticos y 895 altos. Los 2267 pendientes requieren evaluación independiente.<br />
+PR-05 · Distinguir configuración y exposición potencial.<br />
+Fuente del equipo · <a href="../evidencias/pruebas/PR-05/89-distribucion-por-severidad.png">Anexo 89</a>.</p>
+<p><strong>Figura 28</strong></p>
+<p><em>Inventario de Ubuntu</em></p>
+<p><a href="../evidencias/pruebas/PR-05/90-inventario-de-ubuntu.png"><img loading="lazy" alt="Inventario de Ubuntu" src="../evidencias/pruebas/PR-05/90-inventario-de-ubuntu.png"></a></p>
+<p><em>Nota.</em> La tabla desglosa los registros del agente 002. El total de 4824 concuerda con la suma por severidad. Un identificador puede asociarse a varios paquetes.<br />
+PR-05 · Distinguir configuración y exposición potencial.<br />
+Fuente del equipo · <a href="../evidencias/pruebas/PR-05/90-inventario-de-ubuntu.png">Anexo 90</a>.</p>
+<p><strong>Figura 29</strong></p>
+<p><em>Identificador y paquete del kernel</em></p>
+<p><a href="../evidencias/pruebas/PR-05/91-identificador-y-paquete-del-kernel.png"><img loading="lazy" alt="Identificador y paquete del kernel" src="../evidencias/pruebas/PR-05/91-identificador-y-paquete-del-kernel.png"></a></p>
+<p><em>Nota.</em> El detalle asocia CVE-2026-99990 a linux-image-7.0.0-1020-azure. Ubuntu figura como 24.04.5 LTS. La asociación procede del índice del laboratorio.<br />
+PR-05 · Distinguir configuración y exposición potencial.<br />
+Fuente del equipo · <a href="../evidencias/pruebas/PR-05/91-identificador-y-paquete-del-kernel.png">Anexo 91</a>.</p>
+<p><strong>Figura 30</strong></p>
+<p><em>Puntuación del registro seleccionado</em></p>
+<p><a href="../evidencias/pruebas/PR-05/92-puntuacion-del-registro-seleccionado.png"><img loading="lazy" alt="Puntuación del registro seleccionado" src="../evidencias/pruebas/PR-05/92-puntuacion-del-registro-seleccionado.png"></a></p>
+<p><em>Nota.</em> La vista de detalle muestra CVSS 3.1 y 7.8. La gravedad indicada es alta. La puntuación orienta la revisión del paquete.<br />
+PR-05 · Distinguir configuración y exposición potencial.<br />
+Fuente del equipo · <a href="../evidencias/pruebas/PR-05/92-puntuacion-del-registro-seleccionado.png">Anexo 92</a>.</p>
+<h3>Controles complementarios de SSH</h3>
+<ol>
+<li>En la central se usó <code>/var/ossec/bin/wazuh-logtest</code> para comprobar la clasificación de un mensaje SSH (<a href="../evidencias/pruebas/PR-02/59-clasificacion-simulada-de-ssh.png">Anexo 59</a>).</li>
+<li>En el nodo 02 se emitieron con <code>logger</code> dos mensajes de laboratorio identificados por upt_sim_1220. Se localizaron las reglas 5710 (nivel 5) y 5902 (nivel 8) a las 12:20:49 UTC. No se crearon cuentas ni se ensayaron contraseñas (<a href="../evidencias/pruebas/PR-02/60-emision-de-registros-sinteticos-en-ubuntu.png">Anexo 60</a> · <a href="../evidencias/pruebas/PR-02/61-alertas-recibidas-en-la-central.png">Anexo 61</a>).</li>
+</ol>
+<h3>Integridad de archivos</h3>
+<ol>
+<li>En el nodo 01 se preparó <code>C:\PruebaWazuh</code>, se respaldó ossec.conf y se configuraron realtime y check_all. El log confirmó la ruta (<a href="../evidencias/pruebas/PR-04/26-preparacion-de-la-carpeta-de-windows.png">Anexo 26</a> · <a href="../evidencias/pruebas/PR-04/27-supervision-en-tiempo-real-de-windows.png">Anexo 27</a>).</li>
+<li>Se creó prueba_UPT.txt y se consultó <code>Get-FileHash</code>. En File Integrity Monitoring → Events se observaron 554, 550 y 553 a las 06:10:23, 06:18:38 y 06:21:39 del Dashboard (<a href="../evidencias/pruebas/PR-04/28-creacion-del-archivo-de-windows.png">Anexo 28</a> · <a href="../evidencias/pruebas/PR-04/29-distribucion-de-la-alerta-de-creacion.png">Anexo 29</a> · <a href="../evidencias/pruebas/PR-04/30-alta-de-archivo-en-el-agente-001.png">Anexo 30</a> · <a href="../evidencias/pruebas/PR-04/31-variacion-de-integridad-en-windows.png">Anexo 31</a> · <a href="../evidencias/pruebas/PR-04/32-eliminacion-de-archivo-en-windows.png">Anexo 32</a> · <a href="../evidencias/pruebas/PR-04/33-secuencia-de-tres-eventos-en-windows.png">Anexo 33</a>).</li>
+<li>En el nodo 02 se comprobó que /etc estaba supervisado y se creó /etc/upt-fim-1230.txt. Se solicitó el análisis con <code>/var/ossec/bin/agent_control -r -u 002</code> desde la central (<a href="../evidencias/pruebas/PR-04/67-politica-de-integridad-en-ubuntu.png">Anexo 67</a> · <a href="../evidencias/pruebas/PR-04/68-huella-inicial-del-archivo-de-linux.png">Anexo 68</a> · <a href="../evidencias/pruebas/PR-04/69-registro-de-creacion-en-linux.png">Anexo 69</a>).</li>
+<li>Se validó la huella previa, se añadió una línea y se compararon ambas salidas de <code>sha256sum</code>. La regla 550 apareció a las 12:32:35 UTC (<a href="../evidencias/pruebas/PR-04/70-comparacion-de-huellas-en-linux.png">Anexo 70</a> · <a href="../evidencias/pruebas/PR-04/71-alerta-de-modificacion-en-linux.png">Anexo 71</a>).</li>
+<li>Se trasladó el archivo fuera de /etc conservando una copia recuperable. Las alertas 554 y 553 delimitan la presencia en esa ruta entre las 12:31:19 y las 12:33:40 UTC. La prueba Linux usó análisis solicitados, por lo que no se infiere detección instantánea (<a href="../evidencias/pruebas/PR-04/72-traslado-recuperable-del-archivo.png">Anexo 72</a> · <a href="../evidencias/pruebas/PR-04/73-correlacion-de-integridad-en-ubuntu.png">Anexo 73</a>).</li>
+</ol>
+<h3>Evaluación SCA e inventario</h3>
+<ol>
+<li>En Configuration Assessment se seleccionó CIS Microsoft Windows Server 2022 Benchmark v2.0.0. Se cotejó el control 27003 con <code>net accounts</code> en 001 (<a href="../evidencias/pruebas/PR-05/34-evaluacion-inicial-de-windows-server.png">Anexo 34</a> · <a href="../evidencias/pruebas/PR-05/35-consulta-de-directivas-locales.png">Anexo 35</a> · <a href="../evidencias/pruebas/PR-05/36-criterio-del-control-27003.png">Anexo 36</a>).</li>
+<li>Se ejecutó <code>net accounts /minpwlen:14</code> y se reinició el agente con <code>Restart-Service WazuhSvc</code>. El control pasó a Passed. El total pasó de 110 a 111 aprobados sobre 359, con 248 pendientes de corrección y 30 % mostrado (<a href="../evidencias/pruebas/PR-05/37-aplicacion-de-la-longitud-minima.png">Anexo 37</a> · <a href="../evidencias/pruebas/PR-05/38-reinicio-del-servicio-del-agente.png">Anexo 38</a> · <a href="../evidencias/pruebas/PR-05/39-reevaluacion-del-control-27003.png">Anexo 39</a>).</li>
+<li>Se revisó el módulo y se agruparon los documentos del índice de vulnerabilidades por agente y gravedad. La búsqueda del día y el inventario tienen alcances distintos. El nodo 01 aportó dos paquetes a la consulta de software pero no tuvo fila en la agregación de vulnerabilidades (<a href="../evidencias/pruebas/PR-05/62-estado-de-vulnerability-detection.png">Anexo 62</a> · <a href="../evidencias/pruebas/PR-05/63-inventario-por-gravedad-y-nodo.png">Anexo 63</a> · <a href="../evidencias/pruebas/PR-05/74-cobertura-del-inventario-de-software.png">Anexo 74</a>).</li>
+</ol>
+<h3>Ensayo complementario con Defender</h3>
+<p>Se verificó la protección local en 004. Se descargó la muestra de prueba EICAR sin ejecutarla y se solicitó un análisis manual. La primera consulta aún la mostraba activa. Los eventos 1116 y 1117 y la lectura final acreditan la detección y la acción local. El archivo dejó de estar presente. No se confirmó recepción en Wazuh (<a href="../evidencias/pruebas/defender/64-estado-previo-de-microsoft-defender.png">Anexo 64</a> · <a href="../evidencias/pruebas/defender/65-deteccion-de-la-muestra-eicar.png">Anexo 65</a> · <a href="../evidencias/pruebas/defender/66-resultado-final-de-defender.png">Anexo 66</a>).</p>
+<p><strong>Figura 31</strong></p>
+<p><em>Secuencia de tres eventos en Windows</em></p>
+<p><a href="../evidencias/pruebas/PR-04/33-secuencia-de-tres-eventos-en-windows.png"><img loading="lazy" alt="Secuencia de tres eventos en Windows" src="../evidencias/pruebas/PR-04/33-secuencia-de-tres-eventos-en-windows.png"></a></p>
+<p><em>Nota.</em> La vista conjunta contiene tres registros para una misma ruta.<br />
+Ordenados por hora describen creación, modificación y eliminación.<br />
+Comparar la evidencia complementaria de Windows con las pruebas del nodo 02.<br />
+Fuente del equipo · <a href="../evidencias/pruebas/PR-04/33-secuencia-de-tres-eventos-en-windows.png">Anexo 33</a>.</p>
+<p><strong>Figura 32</strong></p>
+<p><em>Reevaluación del control 27003</em></p>
+<p><a href="../evidencias/pruebas/PR-05/39-reevaluacion-del-control-27003.png"><img loading="lazy" alt="Reevaluación del control 27003" src="../evidencias/pruebas/PR-05/39-reevaluacion-del-control-27003.png"></a></p>
+<p><em>Nota.</em> El control aparece aprobado y el total asciende a 111 de 359.<br />
+Persisten 248 incumplimientos y el panel muestra 30 %.<br />
+Comparar la evidencia complementaria de Windows con las pruebas del nodo 02.<br />
+Fuente del equipo · <a href="../evidencias/pruebas/PR-05/39-reevaluacion-del-control-27003.png">Anexo 39</a>.</p>
+<h2 id="s14">14. Problemas y soluciones</h2>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Incidencia</th>
+<th>Respuesta y límite</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Acceso SSH y HTTP inicial</td>
+<td>Se documentó la sesión posterior y la respuesta de la ruta de instalación. Se desconoce la causa exacta del cierre SSH.</td>
+</tr>
+<tr>
+<td>Bash, PowerShell y argumentos del MSI</td>
+<td>Se usó el intérprete del sistema y se separó la consulta de Linux del arranque de Windows.</td>
+</tr>
+<tr>
+<td>Puertos privados inaccesibles</td>
+<td>Se gestionaron dos enlaces privados y se repitieron las pruebas TCP.</td>
+</tr>
+<tr>
+<td>NOKEY y estados transitorios</td>
+<td>Se contrastó el resumen SHA-512 y se volvió a consultar el estado central.</td>
+</tr>
+<tr>
+<td>Falta de syscheck_control</td>
+<td>Se solicitó el análisis desde agent_control. La secuencia final registra las tres reglas.</td>
+</tr>
+<tr>
+<td>Lectura temporalmente bloqueada del inventario</td>
+<td>La repetición con mayor espera devolvió los cinco recuentos de software.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="s15">15. Estado por equipo</h2>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Máquina</th>
+<th>Sistema operativo</th>
+<th>Región de Azure</th>
+<th>Función</th>
+<th>Despliegue</th>
+<th>Agente</th>
+<th>Última evidencia disponible por alcance</th>
+<th>Observación</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>WAZUH-CENTRAL</td>
+<td>Ubuntu 24.04 LTS</td>
+<td>East US</td>
+<td>Manager, Indexer, Dashboard y Filebeat</td>
+<td>VM observada</td>
+<td>Local 000</td>
+<td><a href="../evidencias/instalacion-wazuh-central/11-servicios-identificados-y-escucha-tcp.png">Anexo 11</a> · <a href="../evidencias/pruebas/PR-05/74-cobertura-del-inventario-de-software.png">Anexo 74</a></td>
+<td>Consulta central de inventario</td>
+</tr>
+<tr>
+<td>WAZUH-NODO01</td>
+<td>Windows Server 2022</td>
+<td>East US</td>
+<td>Endpoint 001</td>
+<td>VM observada</td>
+<td>Instalado</td>
+<td><a href="../evidencias/pruebas/PR-05/39-reevaluacion-del-control-27003.png">Anexo 39</a> · <a href="../evidencias/pruebas/PR-05/74-cobertura-del-inventario-de-software.png">Anexo 74</a></td>
+<td>Active en consulta individual. Dos paquetes inventariados</td>
+</tr>
+<tr>
+<td>WAZUH-NODO02</td>
+<td>Ubuntu 24.04</td>
+<td>Central US</td>
+<td>Endpoint 002</td>
+<td>VM observada</td>
+<td>Instalado</td>
+<td><a href="../evidencias/pruebas/PR-04/73-correlacion-de-integridad-en-ubuntu.png">Anexo 73</a> · <a href="../evidencias/pruebas/PR-05/74-cobertura-del-inventario-de-software.png">Anexo 74</a></td>
+<td>SSH, FIM y evaluación CIS</td>
+</tr>
+<tr>
+<td>WAZUH-NODO03</td>
+<td>AlmaLinux 9.9</td>
+<td>Central US</td>
+<td>Endpoint 003</td>
+<td>VM observada</td>
+<td>Instalado</td>
+<td><a href="../evidencias/agentes/nodo03-almalinux/48-comprobacion-sha-512-del-rpm.png">Anexo 48</a> · <a href="../evidencias/pruebas/PR-05/74-cobertura-del-inventario-de-software.png">Anexo 74</a></td>
+<td>Suma del RPM comprobada después de instalar</td>
+</tr>
+<tr>
+<td>WAZUH-NODO04</td>
+<td>Windows 11 Pro</td>
+<td>Central US</td>
+<td>Endpoint 004</td>
+<td>VM observada</td>
+<td>Instalado</td>
+<td><a href="../evidencias/pruebas/defender/66-resultado-final-de-defender.png">Anexo 66</a> · <a href="../evidencias/pruebas/PR-05/74-cobertura-del-inventario-de-software.png">Anexo 74</a></td>
+<td>Defender verificado localmente</td>
+</tr>
+<tr>
+<td>WAZUH-NODO05</td>
+<td>Debian 12</td>
+<td>Mexico Central</td>
+<td>Endpoint 005</td>
+<td>VM observada</td>
+<td>Instalado</td>
+<td><a href="../evidencias/pruebas/PR-01/58-cinco-agentes-activos-en-el-manager.png">Anexo 58</a> · <a href="../evidencias/pruebas/PR-05/74-cobertura-del-inventario-de-software.png">Anexo 74</a></td>
+<td>Pasó de Pending a Active en el corte central</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="s16">16. Resultados cuantitativos</h2>
+<p>La <a href="../evidencias/pruebas/PR-05/63-inventario-por-gravedad-y-nodo.png">Anexo 63</a> permite reconstruir la distribución. Los totales son registros indexados, no CVE únicos ni incidentes confirmados. Se mantiene separada la categoría sin gravedad informada.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Nodo</th>
+<th style="text-align: right;">Crítica</th>
+<th style="text-align: right;">Alta</th>
+<th style="text-align: right;">Media</th>
+<th style="text-align: right;">Baja</th>
+<th style="text-align: right;">Sin clasificar</th>
+<th style="text-align: right;">Total</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>02</td>
+<td style="text-align: right;">30</td>
+<td style="text-align: right;">895</td>
+<td style="text-align: right;">1332</td>
+<td style="text-align: right;">300</td>
+<td style="text-align: right;">2267</td>
+<td style="text-align: right;">4824</td>
+</tr>
+<tr>
+<td>03</td>
+<td style="text-align: right;">6</td>
+<td style="text-align: right;">200</td>
+<td style="text-align: right;">65</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">271</td>
+</tr>
+<tr>
+<td>04</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1</td>
+</tr>
+<tr>
+<td>05</td>
+<td style="text-align: right;">25</td>
+<td style="text-align: right;">185</td>
+<td style="text-align: right;">30</td>
+<td style="text-align: right;">8</td>
+<td style="text-align: right;">533</td>
+<td style="text-align: right;">781</td>
+</tr>
+<tr>
+<td><strong>Total</strong></td>
+<td style="text-align: right;"><strong>61</strong></td>
+<td style="text-align: right;"><strong>1280</strong></td>
+<td style="text-align: right;"><strong>1428</strong></td>
+<td style="text-align: right;"><strong>308</strong></td>
+<td style="text-align: right;"><strong>2800</strong></td>
+<td style="text-align: right;"><strong>5877</strong></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="s17">17. Conclusiones</h2>
+<p>El Manager distinguió los cinco equipos en una misma consulta. La prueba FIM vinculó cambios de contenido con rutas y marcas temporales de dos sistemas operativos. La reevaluación de una directiva confirmó una mejora puntual. Estos resultados no acreditan disponibilidad continua, una respuesta automática ante ataques ni cobertura completa de vulnerabilidades.</p>
+<h2 id="s18">18. Recomendaciones</h2>
+<ol>
+<li>Documentar las reglas efectivas de red y el certificado del servicio.</li>
+<li>Contrastar la cobertura del nodo 01, revisar primero los 61 registros críticos y documentar ejemplos verificables antes de declarar resuelto un hallazgo.</li>
+<li>Revisar la actualización de firmas de Defender y la recepción central de su canal. Completar las mediciones autorizadas de latencia de PR-02.</li>
+<li>Actualizar el informe final, los manuales, el artículo IMRD y las diapositivas tras la revisión. La aplicación de TAM y las mediciones de usabilidad siguen pendientes.</li>
+</ol>
+<h2 id="s19">19. Referencias técnicas</h2>
+<p>Microsoft. (s. f.). <a href="https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4625">Evento 4625 y tipos de inicio de sesión</a>.</p>
+<p>Microsoft. (s. f.). <em>Emparejamiento de redes virtuales</em>. Microsoft Learn. <a href="https://learn.microsoft.com/es-es/azure/virtual-network/virtual-network-peering-overview">https://learn.microsoft.com/es-es/azure/virtual-network/virtual-network-peering-overview</a></p>
+<p>Wazuh. (s. f.-a). <em>Architecture</em>. <a href="https://documentation.wazuh.com/current/getting-started/architecture.html">https://documentation.wazuh.com/current/getting-started/architecture.html</a></p>
+<p>Wazuh. (s. f.-b). <em>File integrity monitoring</em>. <a href="https://documentation.wazuh.com/current/user-manual/capabilities/file-integrity/index.html">https://documentation.wazuh.com/current/user-manual/capabilities/file-integrity/index.html</a></p>
+<p>Wazuh. (s. f.-c). <em>Quickstart</em>. <a href="https://documentation.wazuh.com/current/quickstart.html">https://documentation.wazuh.com/current/quickstart.html</a></p>
+<p>Wazuh. (s. f.-d). <em>Security configuration assessment</em>. <a href="https://documentation.wazuh.com/current/user-manual/capabilities/sec-config-assessment/index.html">https://documentation.wazuh.com/current/user-manual/capabilities/sec-config-assessment/index.html</a></p>
+<p>Wazuh. (s. f.-e). <em>Vulnerability detection</em>. <a href="https://documentation.wazuh.com/current/user-manual/capabilities/vulnerability-detection/index.html">https://documentation.wazuh.com/current/user-manual/capabilities/vulnerability-detection/index.html</a></p>
+<h2 id="s20">20. Anexos</h2>
+<p>La numeración de figuras es propia de este laboratorio. Los enlaces de anexo corresponden al <a href="https://github.com/oscarsalas11/wazuh-siem-xdr-5-nodos-upt/blob/main/docs/avances/avance-implementacion-wazuh.md">avance técnico</a> y al <a href="../evidencias/inventario.csv">inventario</a>.</p>
+<ul>
+<li><a href="../evidencias/infraestructura-azure/01-ficha-de-wazuh-central.png">Anexo 1</a> · Ficha de WAZUH-CENTRAL</li>
+<li><a href="../evidencias/infraestructura-azure/02-capacidad-y-apagado-programado.png">Anexo 2</a> · Capacidad y apagado programado</li>
+<li><a href="../evidencias/configuracion-redes/03-fallo-inicial-de-tcp-22.png">Anexo 3</a> · Fallo inicial de TCP 22</li>
+<li><a href="../evidencias/configuracion-redes/04-verificacion-de-confianza-ssh.png">Anexo 4</a> · Verificación de confianza SSH</li>
+<li><a href="../evidencias/configuracion-redes/05-cierre-de-la-conexion-ssh.png">Anexo 5</a> · Cierre de la conexión SSH</li>
+<li><a href="../evidencias/instalacion-wazuh-central/06-bienvenida-de-ubuntu.png">Anexo 6</a> · Bienvenida de Ubuntu</li>
+<li><a href="../evidencias/instalacion-wazuh-central/07-recursos-del-servidor-y-respuesta-http.png">Anexo 7</a> · Recursos del servidor y respuesta HTTP</li>
+<li><a href="../evidencias/instalacion-wazuh-central/08-dependencias-y-disponibilidad-del-asistente.png">Anexo 8</a> · Dependencias y disponibilidad del asistente</li>
+<li><a href="../evidencias/instalacion-wazuh-central/09-instalacion-de-los-componentes-centrales.png">Anexo 9</a> · Instalación de los componentes centrales</li>
+<li><a href="../evidencias/instalacion-wazuh-central/10-consulta-inicial-de-cuatro-servicios.png">Anexo 10</a> · Consulta inicial de cuatro servicios</li>
+<li><a href="../evidencias/instalacion-wazuh-central/11-servicios-identificados-y-escucha-tcp.png">Anexo 11</a> · Servicios identificados y escucha TCP</li>
+<li><a href="../evidencias/dashboard/12-vista-general-del-dashboard.png">Anexo 12</a> · Vista general del Dashboard</li>
+<li><a href="../evidencias/agentes/nodo01-windows-server/13-recurso-de-azure-del-nodo-01.png">Anexo 13</a> · Recurso de Azure del nodo 01</li>
+<li><a href="../evidencias/agentes/nodo01-windows-server/14-edicion-de-windows-server.png">Anexo 14</a> · Edición de Windows Server</li>
+<li><a href="../evidencias/configuracion-redes/15-incompatibilidad-del-interprete-bash.png">Anexo 15</a> · Incompatibilidad del intérprete Bash</li>
+<li><a href="../evidencias/agentes/nodo01-windows-server/16-comprobacion-privada-desde-powershell.png">Anexo 16</a> · Comprobación privada desde PowerShell</li>
+<li><a href="../evidencias/dashboard/17-lista-inicial-de-endpoints.png">Anexo 17</a> · Lista inicial de endpoints</li>
+<li><a href="../evidencias/agentes/nodo01-windows-server/18-validacion-del-formulario-de-despliegue.png">Anexo 18</a> · Validación del formulario de despliegue</li>
+<li><a href="../evidencias/agentes/nodo01-windows-server/19-instrucciones-de-instalacion-para-windows.png">Anexo 19</a> · Instrucciones de instalación para Windows</li>
+<li><a href="../evidencias/agentes/nodo01-windows-server/20-error-de-argumentos-del-instalador.png">Anexo 20</a> · Error de argumentos del instalador</li>
+<li><a href="../evidencias/agentes/nodo01-windows-server/21-servicio-del-primer-nodo-en-ejecucion.png">Anexo 21</a> · Servicio del primer nodo en ejecución</li>
+<li><a href="../evidencias/agentes/nodo01-windows-server/22-consulta-del-manager-en-el-entorno-incorrecto.png">Anexo 22</a> · Consulta del Manager en el entorno incorrecto</li>
+<li><a href="../evidencias/pruebas/PR-01/23-registro-del-agente-001.png">Anexo 23</a> · Registro del agente 001</li>
+<li><a href="../evidencias/dashboard/24-primer-agente-visible-en-el-dashboard.png">Anexo 24</a> · Primer agente visible en el Dashboard</li>
+<li><a href="../evidencias/dashboard/25-consulta-de-eventos-del-agente-001.png">Anexo 25</a> · Consulta de eventos del agente 001</li>
+<li><a href="../evidencias/pruebas/PR-04/26-preparacion-de-la-carpeta-de-windows.png">Anexo 26</a> · Preparación de la carpeta de Windows</li>
+<li><a href="../evidencias/pruebas/PR-04/27-supervision-en-tiempo-real-de-windows.png">Anexo 27</a> · Supervisión en tiempo real de Windows</li>
+<li><a href="../evidencias/pruebas/PR-04/28-creacion-del-archivo-de-windows.png">Anexo 28</a> · Creación del archivo de Windows</li>
+<li><a href="../evidencias/pruebas/PR-04/29-distribucion-de-la-alerta-de-creacion.png">Anexo 29</a> · Distribución de la alerta de creación</li>
+<li><a href="../evidencias/pruebas/PR-04/30-alta-de-archivo-en-el-agente-001.png">Anexo 30</a> · Alta de archivo en el agente 001</li>
+<li><a href="../evidencias/pruebas/PR-04/31-variacion-de-integridad-en-windows.png">Anexo 31</a> · Variación de integridad en Windows</li>
+<li><a href="../evidencias/pruebas/PR-04/32-eliminacion-de-archivo-en-windows.png">Anexo 32</a> · Eliminación de archivo en Windows</li>
+<li><a href="../evidencias/pruebas/PR-04/33-secuencia-de-tres-eventos-en-windows.png">Anexo 33</a> · Secuencia de tres eventos en Windows</li>
+<li><a href="../evidencias/pruebas/PR-05/34-evaluacion-inicial-de-windows-server.png">Anexo 34</a> · Evaluación inicial de Windows Server</li>
+<li><a href="../evidencias/pruebas/PR-05/35-consulta-de-directivas-locales.png">Anexo 35</a> · Consulta de directivas locales</li>
+<li><a href="../evidencias/pruebas/PR-05/36-criterio-del-control-27003.png">Anexo 36</a> · Criterio del control 27003</li>
+<li><a href="../evidencias/pruebas/PR-05/37-aplicacion-de-la-longitud-minima.png">Anexo 37</a> · Aplicación de la longitud mínima</li>
+<li><a href="../evidencias/pruebas/PR-05/38-reinicio-del-servicio-del-agente.png">Anexo 38</a> · Reinicio del servicio del agente</li>
+<li><a href="../evidencias/pruebas/PR-05/39-reevaluacion-del-control-27003.png">Anexo 39</a> · Reevaluación del control 27003</li>
+<li><a href="../evidencias/infraestructura-azure/40-inventario-anterior-al-quinto-nodo.png">Anexo 40</a> · Inventario anterior al quinto nodo</li>
+<li><a href="../evidencias/agentes/nodo02-ubuntu/41-diagnostico-de-ubuntu.png">Anexo 41</a> · Diagnóstico de Ubuntu</li>
+<li><a href="../evidencias/agentes/nodo03-almalinux/42-diagnostico-de-almalinux.png">Anexo 42</a> · Diagnóstico de AlmaLinux</li>
+<li><a href="../evidencias/agentes/nodo04-windows11/43-diagnostico-tcp-del-nodo-04.png">Anexo 43</a> · Diagnóstico TCP del nodo 04</li>
+<li><a href="../evidencias/configuracion-redes/44-emparejamiento-con-central-us.png">Anexo 44</a> · Emparejamiento con Central US</li>
+<li><a href="../evidencias/agentes/nodo02-ubuntu/45-instalacion-deb-en-ubuntu.png">Anexo 45</a> · Instalación DEB en Ubuntu</li>
+<li><a href="../evidencias/agentes/nodo03-almalinux/46-instalacion-rpm-en-almalinux.png">Anexo 46</a> · Instalación RPM en AlmaLinux</li>
+<li><a href="../evidencias/agentes/nodo04-windows11/47-instalacion-msi-en-windows.png">Anexo 47</a> · Instalación MSI en Windows</li>
+<li><a href="../evidencias/agentes/nodo03-almalinux/48-comprobacion-sha-512-del-rpm.png">Anexo 48</a> · Comprobación SHA-512 del RPM</li>
+<li><a href="../evidencias/pruebas/PR-01/49-desconexion-transitoria-del-nodo-04.png">Anexo 49</a> · Desconexión transitoria del nodo 04</li>
+<li><a href="../evidencias/agentes/nodo04-windows11/50-sesion-tcp-del-agente-de-windows.png">Anexo 50</a> · Sesión TCP del agente de Windows</li>
+<li><a href="../evidencias/pruebas/PR-01/51-verificacion-de-cuatro-agentes.png">Anexo 51</a> · Verificación de cuatro agentes</li>
+<li><a href="../evidencias/dashboard/52-resumen-con-un-agente-activo.png">Anexo 52</a> · Resumen con un agente activo</li>
+<li><a href="../evidencias/infraestructura-azure/53-inventario-de-las-seis-maquinas-del-proyecto.png">Anexo 53</a> · Inventario de las seis máquinas del proyecto</li>
+<li><a href="../evidencias/agentes/nodo05-debian/54-diagnostico-de-debian.png">Anexo 54</a> · Diagnóstico de Debian</li>
+<li><a href="../evidencias/configuracion-redes/55-emparejamiento-con-mexico-central.png">Anexo 55</a> · Emparejamiento con Mexico Central</li>
+<li><a href="../evidencias/agentes/nodo05-debian/56-instalacion-verificada-en-debian.png">Anexo 56</a> · Instalación verificada en Debian</li>
+<li><a href="../evidencias/pruebas/PR-01/57-registro-pendiente-del-quinto-agente.png">Anexo 57</a> · Registro pendiente del quinto agente</li>
+<li><a href="../evidencias/pruebas/PR-01/58-cinco-agentes-activos-en-el-manager.png">Anexo 58</a> · Cinco agentes activos en el Manager</li>
+<li><a href="../evidencias/pruebas/PR-02/59-clasificacion-simulada-de-ssh.png">Anexo 59</a> · Clasificación simulada de SSH</li>
+<li><a href="../evidencias/pruebas/PR-02/60-emision-de-registros-sinteticos-en-ubuntu.png">Anexo 60</a> · Emisión de registros sintéticos en Ubuntu</li>
+<li><a href="../evidencias/pruebas/PR-02/61-alertas-recibidas-en-la-central.png">Anexo 61</a> · Alertas recibidas en la central</li>
+<li><a href="../evidencias/pruebas/PR-05/62-estado-de-vulnerability-detection.png">Anexo 62</a> · Estado de Vulnerability Detection</li>
+<li><a href="../evidencias/pruebas/PR-05/63-inventario-por-gravedad-y-nodo.png">Anexo 63</a> · Inventario por gravedad y nodo</li>
+<li><a href="../evidencias/pruebas/defender/64-estado-previo-de-microsoft-defender.png">Anexo 64</a> · Estado previo de Microsoft Defender</li>
+<li><a href="../evidencias/pruebas/defender/65-deteccion-de-la-muestra-eicar.png">Anexo 65</a> · Detección de la muestra EICAR</li>
+<li><a href="../evidencias/pruebas/defender/66-resultado-final-de-defender.png">Anexo 66</a> · Resultado final de Defender</li>
+<li><a href="../evidencias/pruebas/PR-04/67-politica-de-integridad-en-ubuntu.png">Anexo 67</a> · Política de integridad en Ubuntu</li>
+<li><a href="../evidencias/pruebas/PR-04/68-huella-inicial-del-archivo-de-linux.png">Anexo 68</a> · Huella inicial del archivo de Linux</li>
+<li><a href="../evidencias/pruebas/PR-04/69-registro-de-creacion-en-linux.png">Anexo 69</a> · Registro de creación en Linux</li>
+<li><a href="../evidencias/pruebas/PR-04/70-comparacion-de-huellas-en-linux.png">Anexo 70</a> · Comparación de huellas en Linux</li>
+<li><a href="../evidencias/pruebas/PR-04/71-alerta-de-modificacion-en-linux.png">Anexo 71</a> · Alerta de modificación en Linux</li>
+<li><a href="../evidencias/pruebas/PR-04/72-traslado-recuperable-del-archivo.png">Anexo 72</a> · Traslado recuperable del archivo</li>
+<li><a href="../evidencias/pruebas/PR-04/73-correlacion-de-integridad-en-ubuntu.png">Anexo 73</a> · Correlación de integridad en Ubuntu</li>
+<li><a href="../evidencias/pruebas/PR-05/74-cobertura-del-inventario-de-software.png">Anexo 74</a> · Cobertura del inventario de software</li>
+<li><a href="../evidencias/infraestructura-azure/75-disco-y-red-del-nodo-04.png">Anexo 75</a> · Disco y red del nodo 04</li>
+<li><a href="../evidencias/infraestructura-azure/76-subred-de-mexico-central.png">Anexo 76</a> · Subred de Mexico Central</li>
+<li><a href="../evidencias/acceso-seguro-dashboard/77-rechazo-local-del-dashboard.png">Anexo 77</a> · Rechazo local del Dashboard</li>
+<li><a href="../evidencias/pruebas/PR-01/78-resumen-de-agentes-activos.png">Anexo 78</a> · Resumen de agentes activos</li>
+<li><a href="../evidencias/pruebas/PR-01/79-identidades-y-versiones-del-grupo.png">Anexo 79</a> · Identidades y versiones del grupo</li>
+<li><a href="../evidencias/pruebas/PR-02/80-rechazo-ssh-en-ubuntu.png">Anexo 80</a> · Rechazo SSH en Ubuntu</li>
+<li><a href="../evidencias/pruebas/PR-02/81-clasificacion-ssh-en-threat-hunting.png">Anexo 81</a> · Clasificación SSH en Threat Hunting</li>
+<li><a href="../evidencias/pruebas/PR-03/82-credenciales-ficticias-rechazadas.png">Anexo 82</a> · Credenciales ficticias rechazadas</li>
+<li><a href="../evidencias/pruebas/PR-03/83-eventos-de-red-en-windows.png">Anexo 83</a> · Eventos de red en Windows</li>
+<li><a href="../evidencias/pruebas/PR-03/84-tipo-de-inicio-de-sesion-y-canal.png">Anexo 84</a> · Tipo de inicio de sesión y canal</li>
+<li><a href="../evidencias/pruebas/PR-04/85-configuracion-de-syscheck-en-ubuntu.png">Anexo 85</a> · Configuración de syscheck en Ubuntu</li>
+<li><a href="../evidencias/pruebas/PR-04/86-cambio-del-archivo-de-control.png">Anexo 86</a> · Cambio del archivo de control</li>
+<li><a href="../evidencias/pruebas/PR-04/87-cambio-de-integridad-en-tiempo-real.png">Anexo 87</a> · Cambio de integridad en tiempo real</li>
+<li><a href="../evidencias/pruebas/PR-05/88-evaluacion-cis-de-ubuntu.png">Anexo 88</a> · Evaluación CIS de Ubuntu</li>
+<li><a href="../evidencias/pruebas/PR-05/89-distribucion-por-severidad.png">Anexo 89</a> · Distribución por severidad</li>
+<li><a href="../evidencias/pruebas/PR-05/90-inventario-de-ubuntu.png">Anexo 90</a> · Inventario de Ubuntu</li>
+<li><a href="../evidencias/pruebas/PR-05/91-identificador-y-paquete-del-kernel.png">Anexo 91</a> · Identificador y paquete del kernel</li>
+<li><a href="../evidencias/pruebas/PR-05/92-puntuacion-del-registro-seleccionado.png">Anexo 92</a> · Puntuación del registro seleccionado</li>
+</ul></main></div></body></html>
